@@ -111,7 +111,7 @@ object MuseumRepo {
             for (attempt in 0 until min(30, order.size)) {
                 val entry = order[(start + attempt) % order.size]
                 val f = fetchObject(entry.imageId, entry.artist) ?: continue
-                if (download(context, f.url)) {
+                Log.i("MuseumRepo", "download " + f.url); if (download(context, f.url)) {
                     val p = f.painting
                     val meta = JSONObject()
                         .put("epochDay", today)
@@ -188,13 +188,13 @@ object MuseumRepo {
     private fun fetchObject(id: String, artistQuery: String): Fetched? {
         return try {
             val o = JSONObject(httpGet("$MET/objects/$id"))
-            if (!o.optBoolean("isPublicDomain", false)) return null
+            if (!o.optBoolean("isPublicDomain", false)) { Log.i("MuseumRepo", "$id not public domain"); return null }
             val img = str(o, "primaryImageSmall").ifEmpty { str(o, "primaryImage") }
-            if (img.isEmpty()) return null
+            if (img.isEmpty()) { Log.i("MuseumRepo", "$id no image"); return null }
             val kind = str(o, "classification") + " " + str(o, "objectName")
-            if (!kind.contains("paint", ignoreCase = true)) return null
+            if (!kind.contains("paint", ignoreCase = true)) { Log.i("MuseumRepo", "$id not painting: $kind"); return null }
             val who = str(o, "artistDisplayName")
-            if (!who.contains(artistQuery.substringAfterLast(' '), ignoreCase = true)) return null
+            if (!who.contains(artistQuery.substringAfterLast(' '), ignoreCase = true)) { Log.i("MuseumRepo", "$id wrong artist: $who"); return null }
             Fetched(Painting(str(o, "title"), who, str(o, "objectDate"), id), img)
         } catch (e: Exception) {
             Log.w("MuseumRepo", "object $id failed: $e")
