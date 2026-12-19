@@ -45,7 +45,7 @@ object MuseumRepo {
     )
 
     /** Неабстрактная классика. Включить: INCLUDE_FAMOUS = true */
-    private const val INCLUDE_FAMOUS = false
+    private const val INCLUDE_FAMOUS = true
     private val FAMOUS: List<String> = listOf(
         "Claude Monet", "Vincent van Gogh", "Georges Seurat", "Paul Cézanne", "Paul Gauguin", "Henri Matisse"
     )
@@ -108,7 +108,7 @@ object MuseumRepo {
             if (pool.isNullOrEmpty()) return false
             val order = pool.sortedBy { (it.imageId.hashCode() * 31 + 7) * -1640531527 }
             val start = Math.floorMod(today, order.size.toLong()).toInt()
-            for (attempt in 0 until min(30, order.size)) {
+            for (attempt in 0 until order.size) {
                 val entry = order[(start + attempt) % order.size]
                 val f = fetchObject(entry.imageId, entry.artist) ?: continue
                 Log.i("MuseumRepo", "download " + f.url); if (download(context, f.url)) {
