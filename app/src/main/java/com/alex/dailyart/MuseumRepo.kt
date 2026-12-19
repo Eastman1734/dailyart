@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -91,6 +92,12 @@ object MuseumRepo {
 
     // ---------- сеть (только из фонового потока!) ----------
 
+    private const val MET = "https://collectionapi.metmuseum.org/public/collection/v1"
+
+    private class Fetched(val painting: Painting, val url: String)
+
+    private fun metPoolFile(context: Context) = File(dir(context), "pool_met.json")
+
     /** true — картина за сегодня лежит в кэше. false — не вышло (нет сети и т.п.), нужен повтор. */
     fun ensureToday(context: Context): Boolean {
         return try {
@@ -98,12 +105,13 @@ object MuseumRepo {
             val today = LocalDate.now().toEpochDay()
             val pool = loadPool(context)
             if (pool.isNullOrEmpty()) return false
-            // стабильный «перемешанный» порядок: каждый день — следующая картина, без повторов в пределах пула
             val order = pool.sortedBy { (it.imageId.hashCode() * 31 + 7) * -1640531527 }
             val start = Math.floorMod(today, order.size.toLong()).toInt()
-            for (attempt in 0 until min(5, order.size)) {
-                val p = order[(start + attempt) % order.size]
-                if (download(context, p)) {
+            for (attempt in 0 until min(30, order.size)) {
+                val entry = order[(start + attempt) % order.size]
+                val f = fetchObject(entry.imageId, entry.artist) ?: continue
+                if (download(context, f.url)) {
+                    val p = f.painting
                     val meta = JSONObject()
                         .put("epochDay", today)
                         .put("title", p.title)
@@ -115,12 +123,13 @@ object MuseumRepo {
             }
             false
         } catch (e: Exception) {
+            Log.w("MuseumRepo", "ensureToday failed: $e")
             false
         }
     }
 
     private fun loadPool(context: Context): List<Painting>? {
-        val f = poolFile(context)
+        val f = metPoolFile(context)
         val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < POOL_MAX_AGE_MS
         if (fresh) {
             val cached = parsePool(f)
@@ -138,7 +147,6 @@ object MuseumRepo {
             f.writeText(arr.toString())
             return loaded
         }
-        // сеть не дала список — сойдёт и устаревший кэш
         return if (f.exists()) parsePool(f) else null
     }
 
@@ -152,31 +160,45 @@ object MuseumRepo {
         null
     }
 
+    private fun searchIds(artist: String, paintingsOnly: Boolean): List<String> {
+        val url = MET + "/search?hasImages=true&isPublicDomain=true&artistOrCulture=true" +
+                (if (paintingsOnly) "&medium=Paintings" else "") +
+                "&q=" + URLEncoder.encode(artist, "UTF-8")
+        val arr = JSONObject(httpGet(url)).optJSONArray("objectIDs") ?: return emptyList()
+        return (0 until min(arr.length(), PER_ARTIST)).map { arr.getLong(it).toString() }
+    }
+
+    /** В пул кладём только id объектов Met; поле artist хранит строку поиска. */
     private fun fetchPool(): List<Painting> {
         val result = LinkedHashMap<String, Painting>()
         val names = if (INCLUDE_FAMOUS) ARTISTS + FAMOUS else ARTISTS
         for (artist in names) {
             try {
-                val surname = artist.substringAfterLast(' ')
-                val url = API + "?q=" + URLEncoder.encode(artist, "UTF-8") +
-                        "&query%5Bterm%5D%5Bis_public_domain%5D=true" +
-                        "&fields=id,title,artist_title,date_display,image_id,artwork_type_title" +
-                        "&limit=" + PER_ARTIST
-                val data = JSONObject(httpGet(url)).getJSONArray("data")
-                for (i in 0 until data.length()) {
-                    val o = data.getJSONObject(i)
-                    val imageId = str(o, "image_id")
-                    if (imageId.isEmpty()) continue
-                    if (!str(o, "artwork_type_title").equals("Painting", ignoreCase = true)) continue
-                    val who = str(o, "artist_title")
-                    if (!who.contains(surname, ignoreCase = true)) continue
-                    result[imageId] = Painting(str(o, "title"), who, str(o, "date_display"), imageId)
-                }
+                var ids = searchIds(artist, true)
+                if (ids.isEmpty()) ids = searchIds(artist, false)
+                for (id in ids) result[id] = Painting("", artist, "", id)
             } catch (e: Exception) {
-                // один художник не загрузился — идём дальше
+                Log.w("MuseumRepo", "search $artist failed: $e")
             }
         }
         return result.values.toList()
+    }
+
+    private fun fetchObject(id: String, artistQuery: String): Fetched? {
+        return try {
+            val o = JSONObject(httpGet("$MET/objects/$id"))
+            if (!o.optBoolean("isPublicDomain", false)) return null
+            val img = str(o, "primaryImageSmall").ifEmpty { str(o, "primaryImage") }
+            if (img.isEmpty()) return null
+            val kind = str(o, "classification") + " " + str(o, "objectName")
+            if (!kind.contains("paint", ignoreCase = true)) return null
+            val who = str(o, "artistDisplayName")
+            if (!who.contains(artistQuery.substringAfterLast(' '), ignoreCase = true)) return null
+            Fetched(Painting(str(o, "title"), who, str(o, "objectDate"), id), img)
+        } catch (e: Exception) {
+            Log.w("MuseumRepo", "object $id failed: $e")
+            null
+        }
     }
 
     /** org.json: optString на JSON null возвращает строку "null" — обходим. */
@@ -189,24 +211,31 @@ object MuseumRepo {
             c.readTimeout = 30_000
             c.setRequestProperty("User-Agent", USER_AGENT)
             c.setRequestProperty("Accept", "application/json")
-            if (c.responseCode != 200) throw IOException("HTTP " + c.responseCode)
+            val code = c.responseCode
+            if (code != 200) {
+                Log.w("MuseumRepo", "HTTP $code for $url")
+                throw IOException("HTTP $code")
+            }
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally {
             c.disconnect()
         }
     }
 
-    private fun download(context: Context, p: Painting): Boolean {
+    private fun download(context: Context, url: String): Boolean {
         val tmp = File(dir(context), "current.tmp")
-        val url = "$IIIF/${p.imageId}/full/$IMAGE_WIDTH,/0/default.jpg"
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000
             c.readTimeout = 60_000
             c.setRequestProperty("User-Agent", USER_AGENT)
-            if (c.responseCode != 200) return false
+            if (c.responseCode != 200) {
+                Log.w("MuseumRepo", "image HTTP " + c.responseCode + " " + url)
+                return false
+            }
             c.inputStream.use { ins -> tmp.outputStream().use { ins.copyTo(it) } }
         } catch (e: Exception) {
+            Log.w("MuseumRepo", "download failed: $e")
             tmp.delete()
             return false
         } finally {
@@ -226,7 +255,6 @@ object MuseumRepo {
         }
         return true
     }
-
     // ---------- композиция для виджета ----------
 
     /**
