@@ -104,6 +104,7 @@ object MuseumRepo {
             if (hasToday(context)) return true
             val today = LocalDate.now().toEpochDay()
             val pool = loadPool(context)
+            Log.i("MuseumRepo", "pool size=" + (pool?.size ?: -1))
             if (pool.isNullOrEmpty()) return false
             val order = pool.sortedBy { (it.imageId.hashCode() * 31 + 7) * -1640531527 }
             val start = Math.floorMod(today, order.size.toLong()).toInt()
@@ -161,7 +162,7 @@ object MuseumRepo {
     }
 
     private fun searchIds(artist: String, paintingsOnly: Boolean): List<String> {
-        val url = MET + "/search?hasImages=true&isPublicDomain=true&artistOrCulture=true" +
+        val url = MET.replace("/v1", "/v1.1") + "/search?limit=" + PER_ARTIST + "&hasImages=true&isPublicDomain=true&artistOrCulture=true" +
                 (if (paintingsOnly) "&medium=Paintings" else "") +
                 "&q=" + URLEncoder.encode(artist, "UTF-8")
         val arr = JSONObject(httpGet(url)).optJSONArray("objectIDs") ?: return emptyList()
@@ -176,7 +177,7 @@ object MuseumRepo {
             try {
                 var ids = searchIds(artist, true)
                 if (ids.isEmpty()) ids = searchIds(artist, false)
-                for (id in ids) result[id] = Painting("", artist, "", id)
+                Log.i("MuseumRepo", "search " + artist + ": " + ids.size); for (id in ids) result[id] = Painting("", artist, "", id)
             } catch (e: Exception) {
                 Log.w("MuseumRepo", "search $artist failed: $e")
             }
