@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Картина дня</string>
+    <string name="widget_label">Картина дня</string>
+    <string name="widget_description">Новая абстрактная картина каждый день</string>
+    <string name="save_to_gallery">Сохранить в галерею</string>
+    <string name="saved">Сохранено: Pictures/DailyArt</string>
+    <string name="save_failed">Не удалось сохранить</string>
+    <string name="museum_pending">Картина из музея загрузится при подключении к сети</string>
+</resources>
