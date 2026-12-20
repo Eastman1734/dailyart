@@ -18,7 +18,8 @@ import java.time.LocalDate
 import kotlin.math.min
 
 /**
- * Галерея из GALLERY_SIZE картин Metropolitan Museum (только public domain).
+ * Галерея из GALLERY_SIZE картин в общественном достоянии из двух музеев:
+ * Metropolitan Museum (источник "met") и Art Institute of Chicago (источник "aic").
  * Каждый день окно сдвигается на одну картину: первая уходит, в конец добавляется следующая.
  * Сеть трогает только ensureToday() (из MuseumJobService, в фоне); виджет читает локальные файлы.
  */
@@ -27,15 +28,20 @@ object MuseumRepo {
     private const val TAG = "MuseumRepo"
     private const val MET = "https://collectionapi.metmuseum.org/public/collection/v1"
     private const val MET_SEARCH = "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
+    private const val AIC_SEARCH = "https://api.artic.edu/api/v1/artworks/search"
+    private const val AIC_IIIF = "https://www.artic.edu/iiif/2"
+    private const val AIC_WIDTH = 1200
     private const val USER_AGENT = "DailyArtWidget/1.0 (personal, non-commercial)"
     private const val PER_ARTIST = 40
     private const val POOL_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
-    private const val MAX_FAILURES_IN_ROW = 5
+    private const val DAY_MS = 24L * 60 * 60 * 1000
+    private const val SOURCE_COUNT = 2
+    private const val SOURCE_FAILS_IN_ROW = 3
 
-    /** Сколько картин в галерее (столько карточек листает свайп). */
+    /** Сколько картин в галерее. */
     const val GALLERY_SIZE = 12
 
-    /** Художники для поиска. Фильтр на стороне приложения: public domain + живопись + фамилия совпала. */
+    /** Художники для поиска (оба музея). Фильтр: public domain + живопись + фамилия совпала. */
     val ARTISTS: List<String> = listOf(
         "Wassily Kandinsky", "Paul Klee", "Piet Mondrian", "Robert Delaunay", "Sonia Delaunay",
         "František Kupka", "Kazimir Malevich", "Lyonel Feininger", "Franz Marc", "August Macke",
@@ -44,8 +50,8 @@ object MuseumRepo {
         "Claude Monet", "Vincent van Gogh", "Georges Seurat", "Paul Cézanne", "Paul Gauguin", "Henri Matisse"
     )
 
-    /** title/artist/date + id объекта Met (в пуле artist — строка поиска, в галерее — настоящий автор). */
-    class Painting(val title: String, val artist: String, val date: String, val imageId: String) {
+    /** key = "met-<id объекта>" или "aic-<image_id>". */
+    class Painting(val key: String, val title: String, val artist: String, val date: String) {
         val caption: String
             get() = buildString {
                 append(title)
@@ -54,12 +60,18 @@ object MuseumRepo {
             }
     }
 
-    private class Fetched(val painting: Painting, val url: String)
+    /** Кандидат в пуле. У Met данные картины узнаём при проверке объекта, у AIC они есть сразу. */
+    private class Candidate(
+        val source: String, val key: String, val query: String,
+        val title: String, val artist: String, val date: String, val url: String
+    )
+
+    private class Resolved(val painting: Painting, val url: String)
 
     private sealed class Probe {
         object Skip : Probe()
         object NetError : Probe()
-        class Ok(val fetched: Fetched) : Probe()
+        class Ok(val resolved: Resolved) : Probe()
     }
 
     private class HttpError(val code: Int) : IOException("HTTP $code")
@@ -69,10 +81,10 @@ object MuseumRepo {
     // ---------- файлы ----------
 
     private fun dir(context: Context): File = File(context.filesDir, "museum").apply { mkdirs() }
-    private fun galleryDir(context: Context): File = File(dir(context), "gallery").apply { mkdirs() }
-    private fun imageFile(context: Context, id: String) = File(galleryDir(context), "$id.jpg")
+    private fun galleryDir(context: Context): File = File(dir(context), "gallery2").apply { mkdirs() }
+    private fun imageFile(context: Context, key: String) = File(galleryDir(context), "$key.jpg")
     private fun stateFile(context: Context) = File(galleryDir(context), "gallery.json")
-    private fun poolFile(context: Context) = File(dir(context), "pool_met.json")
+    private fun poolFile(context: Context) = File(dir(context), "pool_v2.json")
 
     private fun readState(context: Context): State {
         return try {
@@ -83,7 +95,7 @@ object MuseumRepo {
             val items = mutableListOf<Painting>()
             for (i in 0 until arr.length()) {
                 val e = arr.getJSONObject(i)
-                items.add(Painting(e.optString("title"), e.optString("artist"), e.optString("date"), e.getString("id")))
+                items.add(Painting(e.getString("key"), e.optString("title"), e.optString("artist"), e.optString("date")))
             }
             State(o.optLong("epochDay", -1L), o.optInt("cursor", 0), items)
         } catch (e: Exception) {
@@ -95,7 +107,7 @@ object MuseumRepo {
         val arr = JSONArray()
         for (p in st.items) {
             arr.put(
-                JSONObject().put("id", p.imageId).put("title", p.title)
+                JSONObject().put("key", p.key).put("title", p.title)
                     .put("artist", p.artist).put("date", p.date)
             )
         }
@@ -107,10 +119,10 @@ object MuseumRepo {
 
     /** Картины, чьи файлы реально лежат на диске, в порядке показа. */
     fun gallery(context: Context): List<Painting> =
-        readState(context).items.filter { imageFile(context, it.imageId).exists() }
+        readState(context).items.filter { imageFile(context, it.key).exists() }
 
     fun loadBitmap(context: Context, p: Painting): Bitmap? =
-        BitmapFactory.decodeFile(imageFile(context, p.imageId).path)
+        BitmapFactory.decodeFile(imageFile(context, p.key).path)
 
     /** Галерея на сегодня собрана полностью. */
     fun hasToday(context: Context): Boolean {
@@ -118,9 +130,7 @@ object MuseumRepo {
         return st.epochDay == LocalDate.now().toEpochDay() && st.items.size >= GALLERY_SIZE
     }
 
-    /**
-     * Картина на весь виджет: масштаб до заполнения и обрезка по центру, без полей.
-     */
+    /** Картина на весь виджет: масштаб до заполнения и обрезка по центру, без полей. */
     fun fill(src: Bitmap, w: Int, h: Int): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val sa = src.width.toFloat() / src.height
@@ -146,9 +156,11 @@ object MuseumRepo {
             val st = readState(context)
             if (st.epochDay == today && st.items.size >= GALLERY_SIZE) return true
 
-            // старые файлы от версии с одной картиной
+            // файлы прежних версий
             File(dir(context), "current.jpg").delete()
             File(dir(context), "current.json").delete()
+            File(dir(context), "pool_met.json").delete()
+            File(dir(context), "gallery").deleteRecursively()
 
             // окно сдвигается: за каждый пропущенный день первая картина уходит
             if (st.epochDay in 0 until today) {
@@ -156,7 +168,7 @@ object MuseumRepo {
                 repeat(shift) {
                     if (st.items.isNotEmpty()) {
                         val gone = st.items.removeAt(0)
-                        imageFile(context, gone.imageId).delete()
+                        imageFile(context, gone.key).delete()
                     }
                 }
             }
@@ -165,32 +177,48 @@ object MuseumRepo {
 
             val pool = loadPool(context)
             if (pool.isNullOrEmpty()) return false
-            val order = pool.sortedBy { (it.imageId.hashCode() * 31 + 7) * -1640531527 }
+            val order = pool.sortedBy { (it.key.hashCode() * 31 + 7) * -1640531527 }
             if (st.items.isEmpty() && st.cursor == 0) {
                 st.cursor = Math.floorMod(today, order.size.toLong()).toInt()
             }
 
-            var failures = 0
+            // источник, который 3 раза подряд не отвечает, на этот запуск отключаем — остальные продолжают
+            val fails = HashMap<String, Int>()
+            val blocked = HashSet<String>()
             var tried = 0
-            while (st.items.size < GALLERY_SIZE && tried < order.size && failures < MAX_FAILURES_IN_ROW) {
-                val entry = order[st.cursor % order.size]
+            while (st.items.size < GALLERY_SIZE && tried < order.size && blocked.size < SOURCE_COUNT) {
+                val c = order[st.cursor % order.size]
                 st.cursor = (st.cursor + 1) % order.size
                 tried++
-                if (st.items.any { it.imageId == entry.imageId }) continue
-                when (val r = probe(entry.imageId, entry.artist)) {
+                if (c.source in blocked) continue
+                if (st.items.any { it.key == c.key }) continue
+
+                val probe = if (c.source == "met") probeMet(c) else Probe.Ok(
+                    Resolved(Painting(c.key, c.title, c.artist, c.date), c.url)
+                )
+                when (probe) {
                     is Probe.Skip -> continue
                     is Probe.NetError -> {
-                        failures++
-                        continue
+                        val n = (fails[c.source] ?: 0) + 1
+                        fails[c.source] = n
+                        if (n >= SOURCE_FAILS_IN_ROW) {
+                            blocked.add(c.source)
+                            Log.w(TAG, "source " + c.source + " disabled for this run")
+                        }
                     }
                     is Probe.Ok -> {
-                        if (download(imageFile(context, entry.imageId), r.fetched.url)) {
-                            failures = 0
-                            st.items.add(r.fetched.painting)
+                        if (download(imageFile(context, c.key), probe.resolved.url)) {
+                            fails[c.source] = 0
+                            st.items.add(probe.resolved.painting)
                             writeState(context, st)
-                            Log.i(TAG, "gallery " + st.items.size + "/" + GALLERY_SIZE + ": " + r.fetched.painting.caption)
+                            Log.i(TAG, "gallery " + st.items.size + "/" + GALLERY_SIZE + " [" + c.source + "]: " + probe.resolved.painting.caption)
                         } else {
-                            failures++
+                            val n = (fails[c.source] ?: 0) + 1
+                            fails[c.source] = n
+                            if (n >= SOURCE_FAILS_IN_ROW) {
+                                blocked.add(c.source)
+                                Log.w(TAG, "source " + c.source + " disabled for this run")
+                            }
                         }
                     }
                 }
@@ -203,39 +231,71 @@ object MuseumRepo {
         }
     }
 
-    private fun loadPool(context: Context): List<Painting>? {
+    // ---------- пул кандидатов ----------
+
+    private fun loadPool(context: Context): List<Candidate>? {
         val f = poolFile(context)
-        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < POOL_MAX_AGE_MS
-        if (fresh) {
-            val cached = parsePool(f)
-            if (!cached.isNullOrEmpty()) return cached
+        val cached = if (f.exists()) parsePool(f) else null
+        if (!cached.isNullOrEmpty()) {
+            val age = System.currentTimeMillis() - f.lastModified()
+            val hasAic = cached.any { it.source == "aic" }
+            // пул без Чикаго пересобираем раз в сутки: вдруг музей теперь доступен
+            if (age < POOL_MAX_AGE_MS && (hasAic || age < DAY_MS)) return cached
         }
         val loaded = fetchPool()
         if (loaded.isNotEmpty()) {
             val arr = JSONArray()
-            for (p in loaded) {
+            for (c in loaded) {
                 arr.put(
-                    JSONObject().put("title", p.title).put("artist", p.artist)
-                        .put("date", p.date).put("imageId", p.imageId)
+                    JSONObject().put("source", c.source).put("key", c.key).put("query", c.query)
+                        .put("title", c.title).put("artist", c.artist).put("date", c.date).put("url", c.url)
                 )
             }
             f.writeText(arr.toString())
             return loaded
         }
-        return if (f.exists()) parsePool(f) else null
+        return cached
     }
 
-    private fun parsePool(f: File): List<Painting>? = try {
+    private fun parsePool(f: File): List<Candidate>? = try {
         val arr = JSONArray(f.readText())
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Painting(o.getString("title"), o.getString("artist"), o.getString("date"), o.getString("imageId"))
+            Candidate(
+                o.getString("source"), o.getString("key"), o.optString("query"),
+                o.optString("title"), o.optString("artist"), o.optString("date"), o.optString("url")
+            )
         }
     } catch (e: Exception) {
         null
     }
 
-    private fun searchIds(artist: String, paintingsOnly: Boolean): List<String> {
+    private fun fetchPool(): List<Candidate> {
+        val result = LinkedHashMap<String, Candidate>()
+        fetchMetPool(result)
+        fetchAicPool(result)
+        Log.i(TAG, "pool size=" + result.size)
+        return result.values.toList()
+    }
+
+    private fun fetchMetPool(out: MutableMap<String, Candidate>) {
+        var failures = 0
+        for (artist in ARTISTS) {
+            try {
+                var ids = metSearchIds(artist, true)
+                if (ids.isEmpty()) ids = metSearchIds(artist, false)
+                failures = 0
+                Log.i(TAG, "met search " + artist + ": " + ids.size)
+                for (id in ids) out["met-$id"] = Candidate("met", "met-$id", artist, "", "", "", "")
+            } catch (e: Exception) {
+                Log.w(TAG, "met search $artist failed: $e")
+                failures++
+                if (failures >= 3) break
+            }
+        }
+    }
+
+    private fun metSearchIds(artist: String, paintingsOnly: Boolean): List<String> {
         val url = MET_SEARCH + "?limit=" + PER_ARTIST + "&hasImages=true&isPublicDomain=true&artistOrCulture=true" +
                 (if (paintingsOnly) "&medium=Paintings" else "") +
                 "&q=" + URLEncoder.encode(artist, "UTF-8")
@@ -243,27 +303,45 @@ object MuseumRepo {
         return (0 until min(arr.length(), PER_ARTIST)).map { arr.getLong(it).toString() }
     }
 
-    /** В пул кладём только id объектов Met; поле artist хранит строку поиска. */
-    private fun fetchPool(): List<Painting> {
-        val result = LinkedHashMap<String, Painting>()
+    private fun fetchAicPool(out: MutableMap<String, Candidate>) {
         var failures = 0
         for (artist in ARTISTS) {
             try {
-                var ids = searchIds(artist, true)
-                if (ids.isEmpty()) ids = searchIds(artist, false)
+                val surname = artist.substringAfterLast(' ')
+                val url = AIC_SEARCH + "?q=" + URLEncoder.encode(artist, "UTF-8") +
+                        "&query%5Bterm%5D%5Bis_public_domain%5D=true" +
+                        "&fields=id,title,artist_title,date_display,image_id,artwork_type_title" +
+                        "&limit=" + PER_ARTIST
+                val data = JSONObject(httpGet(url)).getJSONArray("data")
                 failures = 0
-                Log.i(TAG, "search " + artist + ": " + ids.size)
-                for (id in ids) result[id] = Painting("", artist, "", id)
+                var n = 0
+                for (i in 0 until data.length()) {
+                    val o = data.getJSONObject(i)
+                    val imageId = str(o, "image_id")
+                    if (imageId.isEmpty()) continue
+                    if (!str(o, "artwork_type_title").equals("Painting", ignoreCase = true)) continue
+                    val who = str(o, "artist_title")
+                    if (!who.contains(surname, ignoreCase = true)) continue
+                    out["aic-$imageId"] = Candidate(
+                        "aic", "aic-$imageId", artist,
+                        str(o, "title"), who, str(o, "date_display"),
+                        "$AIC_IIIF/$imageId/full/$AIC_WIDTH,/0/default.jpg"
+                    )
+                    n++
+                }
+                Log.i(TAG, "aic search " + artist + ": " + n)
             } catch (e: Exception) {
-                Log.w(TAG, "search $artist failed: $e")
+                Log.w(TAG, "aic search $artist failed: $e")
                 failures++
                 if (failures >= 3) break
             }
         }
-        return result.values.toList()
     }
 
-    private fun probe(id: String, artistQuery: String): Probe {
+    // ---------- Met: проверка объекта ----------
+
+    private fun probeMet(c: Candidate): Probe {
+        val id = c.key.removePrefix("met-")
         return try {
             val o = JSONObject(httpGet("$MET/objects/$id"))
             if (!o.optBoolean("isPublicDomain", false)) return Probe.Skip
@@ -272,8 +350,8 @@ object MuseumRepo {
             val kind = str(o, "classification") + " " + str(o, "objectName")
             if (!kind.contains("paint", ignoreCase = true)) return Probe.Skip
             val who = str(o, "artistDisplayName")
-            if (!who.contains(artistQuery.substringAfterLast(' '), ignoreCase = true)) return Probe.Skip
-            Probe.Ok(Fetched(Painting(str(o, "title"), who, str(o, "objectDate"), id), img))
+            if (!who.contains(c.query.substringAfterLast(' '), ignoreCase = true)) return Probe.Skip
+            Probe.Ok(Resolved(Painting(c.key, str(o, "title"), who, str(o, "objectDate")), img))
         } catch (e: HttpError) {
             if (e.code == 404) {
                 Probe.Skip

@@ -11,24 +11,27 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 
-/** Тап по виджету: выбранная картина целиком на чёрном фоне, подпись сверху, сохранение в галерею. */
+/**
+ * Просмотр: картина целиком, свайп влево/вправо листает галерею со сменой «переворотом плиток».
+ * Тап прячет/показывает подпись, кнопку и системные панели.
+ */
 class ViewerActivity : Activity() {
 
     companion object {
         const val EXTRA_ID = "painting_id"
     }
 
-    private var bitmap: Bitmap? = null
-    private var fileName = "museum.jpg"
-    private lateinit var imageView: ImageView
+    private lateinit var gallery: GalleryView
     private lateinit var captionView: TextView
     private lateinit var saveButton: Button
+    private var list: List<MuseumRepo.Painting> = emptyList()
+    private var uiVisible = true
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -38,9 +41,9 @@ class ViewerActivity : Activity() {
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
-        imageView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        gallery = GalleryView(this)
         root.addView(
-            imageView,
+            gallery,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
@@ -49,11 +52,9 @@ class ViewerActivity : Activity() {
             textSize = 14f
             setShadowLayer(6f, 0f, 0f, Color.BLACK)
             gravity = Gravity.CENTER
-            visibility = View.GONE
         }
         val capLp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
         )
         capLp.topMargin = dp(48)
         capLp.leftMargin = dp(16)
@@ -83,40 +84,68 @@ class ViewerActivity : Activity() {
             insets
         }
 
-        val wantedId = intent.getStringExtra(EXTRA_ID)
+        gallery.onTap = { setUiVisible(!uiVisible) }
+        gallery.onPageChanged = { showInfo(it) }
+
+        val wantedKey = intent.getStringExtra(EXTRA_ID)
         Thread {
-            val list = MuseumRepo.gallery(applicationContext)
-            val p = list.firstOrNull { it.imageId == wantedId } ?: list.firstOrNull()
-            val bmp = p?.let { MuseumRepo.loadBitmap(applicationContext, it) }
+            val l = MuseumRepo.gallery(applicationContext)
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                if (p != null && bmp != null) {
-                    bitmap = bmp
-                    fileName = "museum_${p.imageId}.jpg"
-                    imageView.setImageBitmap(bmp)
-                    captionView.text = p.caption
-                    saveButton.isEnabled = true
-                } else {
-                    captionView.text = getString(R.string.museum_pending)
-                }
-                captionView.visibility = View.VISIBLE
+                if (!isDestroyed) onGalleryLoaded(l, wantedKey)
             }
         }.start()
     }
 
+    private fun onGalleryLoaded(l: List<MuseumRepo.Painting>, wantedKey: String?) {
+        list = l
+        if (l.isEmpty()) {
+            captionView.text = getString(R.string.museum_pending)
+            return
+        }
+        gallery.count = l.size
+        gallery.provider = { i -> MuseumRepo.loadBitmap(applicationContext, l[i]) }
+        val start = l.indexOfFirst { it.key == wantedKey }.coerceAtLeast(0)
+        gallery.setPage(start)
+        showInfo(start)
+        saveButton.isEnabled = true
+    }
+
+    private fun showInfo(i: Int) {
+        if (i !in list.indices) return
+        captionView.text = "${i + 1}/${list.size}\n${list[i].caption}"
+    }
+
+    private fun setUiVisible(visible: Boolean) {
+        uiVisible = visible
+        for (v in arrayOf<View>(captionView, saveButton)) {
+            if (visible) v.visibility = View.VISIBLE
+            v.animate().alpha(if (visible) 1f else 0f).setDuration(180L).withEndAction {
+                if (!visible) v.visibility = View.GONE
+            }.start()
+        }
+        val c = window.insetsController ?: return
+        if (visible) {
+            c.show(WindowInsets.Type.systemBars())
+        } else {
+            c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsets.Type.systemBars())
+        }
+    }
+
     private fun saveToGallery() {
-        val bmp = bitmap ?: return
+        val p = list.getOrNull(gallery.index) ?: return
         saveButton.isEnabled = false
         Thread {
             var ok = false
             try {
+                val bmp = MuseumRepo.loadBitmap(applicationContext, p)
                 val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "museum_${p.key}.jpg")
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DailyArt")
                 }
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
+                if (bmp != null && uri != null) {
                     contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                     ok = true
                 }

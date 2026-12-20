@@ -8,8 +8,8 @@ import android.content.ComponentName
 import android.content.Context
 
 /**
- * Фоновое пополнение галереи. Система сама ждёт сети и повторяет при неудаче
- * (экспоненциальный backoff от 15 минут).
+ * Фоновое пополнение галереи — только по неоплачиваемой сети (Wi-Fi).
+ * Система сама ждёт Wi-Fi и повторяет при неудаче (экспоненциальный backoff от 15 минут).
  */
 class MuseumJobService : JobService() {
 
@@ -35,9 +35,10 @@ class MuseumJobService : JobService() {
         fun schedule(context: Context) {
             if (MuseumRepo.hasToday(context)) return
             val js = context.getSystemService(JobScheduler::class.java)!!
-            if (js.getPendingJob(JOB_ID) != null) return
+            val pending = js.getPendingJob(JOB_ID)
+            if (pending != null && pending.networkType == JobInfo.NETWORK_TYPE_UNMETERED) return
             val info = JobInfo.Builder(JOB_ID, ComponentName(context, MuseumJobService::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                 .setBackoffCriteria(15 * 60 * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .build()
             js.schedule(info)
