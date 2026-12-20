@@ -8,8 +8,8 @@ import android.content.ComponentName
 import android.content.Context
 
 /**
- * Фоновая загрузка картины дня. Система сама ждёт появления сети и повторяет при неудаче
- * (экспоненциальный backoff от 15 минут), поэтому ручных ретраев не нужно.
+ * Фоновое пополнение галереи. Система сама ждёт сети и повторяет при неудаче
+ * (экспоненциальный backoff от 15 минут).
  */
 class MuseumJobService : JobService() {
 
@@ -20,7 +20,8 @@ class MuseumJobService : JobService() {
             } catch (e: Exception) {
                 false
             }
-            if (ok) ArtWidgetProvider.refreshAll(applicationContext)
+            // виджет обновляем всегда: даже частично собранная галерея лучше старой
+            ArtWidgetProvider.refreshAll(applicationContext)
             jobFinished(params, !ok)
         }.start()
         return true
@@ -33,7 +34,7 @@ class MuseumJobService : JobService() {
 
         fun schedule(context: Context) {
             if (MuseumRepo.hasToday(context)) return
-            val js = context.getSystemService(JobScheduler::class.java)
+            val js = context.getSystemService(JobScheduler::class.java)!!
             if (js.getPendingJob(JOB_ID) != null) return
             val info = JobInfo.Builder(JOB_ID, ComponentName(context, MuseumJobService::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -43,7 +44,7 @@ class MuseumJobService : JobService() {
         }
 
         fun cancel(context: Context) {
-            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+            context.getSystemService(JobScheduler::class.java)!!.cancel(JOB_ID)
         }
     }
 }

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Button
@@ -15,21 +16,16 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
-import java.time.LocalDate
-import kotlin.math.max
-import kotlin.math.min
 
-/** Тап по виджету: картина на весь экран (generated — сегодняшняя, museum — из кэша) + сохранение в галерею. */
+/** Тап по виджету: выбранная картина целиком на чёрном фоне, подпись сверху, сохранение в галерею. */
 class ViewerActivity : Activity() {
 
     companion object {
-        const val EXTRA_MODE = "mode"
-        const val MODE_GENERATED = 0
-        const val MODE_MUSEUM = 1
+        const val EXTRA_ID = "painting_id"
     }
 
     private var bitmap: Bitmap? = null
-    private var fileName = "abstract_${LocalDate.now()}.jpg"
+    private var fileName = "museum.jpg"
     private lateinit var imageView: ImageView
     private lateinit var captionView: TextView
     private lateinit var saveButton: Button
@@ -42,7 +38,7 @@ class ViewerActivity : Activity() {
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
-        imageView = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        imageView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         root.addView(
             imageView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -53,7 +49,7 @@ class ViewerActivity : Activity() {
             textSize = 14f
             setShadowLayer(6f, 0f, 0f, Color.BLACK)
             gravity = Gravity.CENTER
-            visibility = android.view.View.GONE
+            visibility = View.GONE
         }
         val capLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -87,26 +83,23 @@ class ViewerActivity : Activity() {
             insets
         }
 
-        val mode = intent.getIntExtra(EXTRA_MODE, MODE_GENERATED)
-        val dm = resources.displayMetrics
-        val k = min(1f, 2400f / max(dm.widthPixels, dm.heightPixels))
-        val w = (dm.widthPixels * k).toInt()
-        val h = (dm.heightPixels * k).toInt()
+        val wantedId = intent.getStringExtra(EXTRA_ID)
         Thread {
-            val cur = if (mode == MODE_MUSEUM) MuseumRepo.current(applicationContext) else null
-            val bmp = cur?.bitmap ?: ArtGenerator.render(w, h, LocalDate.now().toEpochDay())
+            val list = MuseumRepo.gallery(applicationContext)
+            val p = list.firstOrNull { it.imageId == wantedId } ?: list.firstOrNull()
+            val bmp = p?.let { MuseumRepo.loadBitmap(applicationContext, it) }
             runOnUiThread {
-                if (!isDestroyed) {
+                if (isDestroyed) return@runOnUiThread
+                if (p != null && bmp != null) {
                     bitmap = bmp
-                    if (cur != null) {
-                        imageView.scaleType = ImageView.ScaleType.FIT_CENTER
-                        captionView.text = cur.caption
-                        captionView.visibility = android.view.View.VISIBLE
-                        fileName = "museum_${LocalDate.now()}.jpg"
-                    }
+                    fileName = "museum_${p.imageId}.jpg"
                     imageView.setImageBitmap(bmp)
+                    captionView.text = p.caption
                     saveButton.isEnabled = true
+                } else {
+                    captionView.text = getString(R.string.museum_pending)
                 }
+                captionView.visibility = View.VISIBLE
             }
         }.start()
     }

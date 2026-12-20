@@ -16,8 +16,8 @@ import java.time.ZoneId
 import kotlin.math.max
 
 /**
- * Виджет = StackView из двух «карточек»: [0] сгенерированная картина, [1] картина из музея.
- * Свайп по виджету (вверх/вниз) перелистывает карточки по кругу — это и есть переключение режима.
+ * Виджет = StackView из картин галереи. Свайп вверх/вниз листает их по кругу.
+ * Каждая картина занимает весь виджет (масштаб + обрезка по центру), подпись снизу.
  * Горизонтальный свайп виджету недоступен: его забирает лаунчер для смены рабочих столов.
  */
 class ArtWidgetProvider : AppWidgetProvider() {
@@ -40,7 +40,7 @@ class ArtWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDisabled(context: Context) {
-        context.getSystemService(AlarmManager::class.java).cancel(alarmIntent(context))
+        context.getSystemService(AlarmManager::class.java)!!.cancel(alarmIntent(context))
         MuseumJobService.cancel(context)
     }
 
@@ -86,22 +86,19 @@ class ArtWidgetProvider : AppWidgetProvider() {
         private fun render(context: Context, mgr: AppWidgetManager, id: Int) {
             val (w, h) = targetSize(context, mgr, id)
 
-            val generated = ArtGenerator.render(w, h, LocalDate.now().toEpochDay())
-
-            val cur = MuseumRepo.current(context)
-            val museum: Bitmap? = cur?.let {
-                val composed = MuseumRepo.compose(it.bitmap, w, h)
-                it.bitmap.recycle()
-                composed
+            val builder = RemoteViews.RemoteCollectionItems.Builder()
+            var count = 0
+            for ((i, p) in MuseumRepo.gallery(context).withIndex()) {
+                val src = MuseumRepo.loadBitmap(context, p) ?: continue
+                val card = MuseumRepo.fill(src, w, h)
+                src.recycle()
+                builder.addItem(i.toLong(), itemView(context, card, p.caption, p.imageId))
+                count++
             }
-            val museumCaption = cur?.caption ?: context.getString(R.string.museum_pending)
-
-            val items = RemoteViews.RemoteCollectionItems.Builder()
-                .addItem(0L, itemView(context, generated, null, ViewerActivity.MODE_GENERATED))
-                .addItem(1L, itemView(context, museum, museumCaption, ViewerActivity.MODE_MUSEUM))
-                .setViewTypeCount(1)
-                .setHasStableIds(false)
-                .build()
+            if (count == 0) {
+                builder.addItem(0L, itemView(context, null, context.getString(R.string.museum_pending), null))
+            }
+            val items = builder.setViewTypeCount(1).setHasStableIds(false).build()
 
             val template = PendingIntent.getActivity(
                 context, 0, Intent(context, ViewerActivity::class.java),
@@ -115,7 +112,7 @@ class ArtWidgetProvider : AppWidgetProvider() {
             mgr.updateAppWidget(id, views)
         }
 
-        private fun itemView(context: Context, bmp: Bitmap?, caption: String?, mode: Int): RemoteViews {
+        private fun itemView(context: Context, bmp: Bitmap?, caption: String?, paintingId: String?): RemoteViews {
             val rv = RemoteViews(context.packageName, R.layout.item_art)
             if (bmp != null) rv.setImageViewBitmap(R.id.art, bmp)
             if (caption != null) {
@@ -124,7 +121,9 @@ class ArtWidgetProvider : AppWidgetProvider() {
             } else {
                 rv.setViewVisibility(R.id.caption, View.GONE)
             }
-            rv.setOnClickFillInIntent(R.id.item_root, Intent().putExtra(ViewerActivity.EXTRA_MODE, mode))
+            val fill = Intent()
+            if (paintingId != null) fill.putExtra(ViewerActivity.EXTRA_ID, paintingId)
+            rv.setOnClickFillInIntent(R.id.item_root, fill)
             return rv
         }
 
@@ -141,7 +140,7 @@ class ArtWidgetProvider : AppWidgetProvider() {
                 .atStartOfDay(ZoneId.systemDefault())
                 .plusMinutes(1)
                 .toInstant().toEpochMilli()
-            context.getSystemService(AlarmManager::class.java)
+            context.getSystemService(AlarmManager::class.java)!!
                 .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarmIntent(context))
         }
     }
