@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <clipPath id="card"><rect x="40" y="30" width="680" height="270" rx="30"/></clipPath>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#003D5B"/><stop offset="1" stop-color="#00798C"/>
+    </linearGradient>
+  </defs>
+  <rect width="760" height="330" fill="#F4ECE1"/>
+  <g clip-path="url(#card)">
+    <rect x="40" y="30" width="680" height="270" fill="url(#sky)"/>
+    <circle cx="210" cy="150" r="95" fill="#D1495B" opacity="0.9"/>
+    <rect x="330" y="70" width="190" height="140" fill="#EDAE49" opacity="0.9"/>
+    <path d="M450,300 L580,110 L710,300 z" fill="#30638E" opacity="0.95"/>
+    <circle cx="640" cy="90" r="40" fill="#F4ECE1" opacity="0.85"/>
+    <!-- caption strip -->
+    <rect x="40" y="268" width="680" height="32" fill="#000" opacity="0.55"/>
+    <text x="56" y="289" font-size="15" fill="#fff">Title — Artist, year</text>
+    <!-- zones -->
+    <rect x="40" y="30" width="170" height="270" fill="#fff" opacity="0.10"/>
+    <rect x="550" y="30" width="170" height="270" fill="#fff" opacity="0.10"/>
+  </g>
+  <line x1="210" y1="30" x2="210" y2="268" stroke="#fff" stroke-width="2.5" stroke-dasharray="9 7"/>
+  <line x1="550" y1="30" x2="550" y2="268" stroke="#fff" stroke-width="2.5" stroke-dasharray="9 7"/>
+  <rect x="40" y="30" width="680" height="270" rx="30" fill="none" stroke="#003D5B" stroke-width="3"/>
+  <g>
+    <text x="125" y="155" text-anchor="middle" font-size="18" font-weight="bold" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round">previous</text><text x="125" y="180" text-anchor="middle" font-size="13" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round">25 %</text>
+    <text x="125" y="155" text-anchor="middle" font-size="18" font-weight="bold" fill="#fff">previous</text><text x="125" y="180" text-anchor="middle" font-size="13" fill="#fff">25 %</text>
+    <path d="M63,118 l16,-11 v22 z" fill="#fff" stroke="#000" stroke-opacity="0.55" stroke-width="1.5"/>
+    <text x="380" y="155" text-anchor="middle" font-size="18" font-weight="bold" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round">open viewer</text><text x="380" y="180" text-anchor="middle" font-size="13" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round">50 %</text>
+    <text x="380" y="155" text-anchor="middle" font-size="18" font-weight="bold" fill="#fff">open viewer</text><text x="380" y="180" text-anchor="middle" font-size="13" fill="#fff">50 %</text>
+    <text x="635" y="155" text-anchor="middle" font-size="18" font-weight="bold" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round">next</text><text x="635" y="180" text-anchor="middle" font-size="13" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round">25 %</text>
+    <text x="635" y="155" text-anchor="middle" font-size="18" font-weight="bold" fill="#fff">next</text><text x="635" y="180" text-anchor="middle" font-size="13" fill="#fff">25 %</text>
+    <path d="M697,118 l-16,-11 v22 z" fill="#fff" stroke="#000" stroke-opacity="0.55" stroke-width="1.5"/>
+  </g>
+</svg>

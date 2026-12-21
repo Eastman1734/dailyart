@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 470" width="1020" height="470" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#003D5B"/>
+    </marker>
+  </defs>
+  <rect width="1020" height="470" fill="#F4ECE1"/>
+
+  <!-- sources -->
+  <rect x="20" y="40" width="240" height="64" rx="12" fill="#30638E"/>
+  <text x="140" y="68" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">The Met Open Access API</text>
+  <text x="140" y="89" text-anchor="middle" font-size="13" fill="#dbe7f2">search + object details</text>
+  <rect x="20" y="130" width="240" height="64" rx="12" fill="#30638E"/>
+  <text x="140" y="158" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">Art Institute of Chicago API</text>
+  <text x="140" y="179" text-anchor="middle" font-size="13" fill="#dbe7f2">search + IIIF images</text>
+
+  <rect x="20" y="220" width="240" height="64" rx="12" fill="#30638E"/>
+  <text x="140" y="248" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">Wikimedia Commons</text>
+  <text x="140" y="269" text-anchor="middle" font-size="13" fill="#dbe7f2">paintings + images via Wikidata</text>
+
+  <!-- job -->
+  <rect x="320" y="60" width="250" height="150" rx="14" fill="#00798C"/>
+  <text x="445" y="90" text-anchor="middle" font-size="17" font-weight="bold" fill="#fff">MuseumJobService</text>
+  <text x="445" y="112" text-anchor="middle" font-size="13" fill="#e2f3f5">JobScheduler · unmetered (Wi‑Fi) only</text>
+  <text x="445" y="138" text-anchor="middle" font-size="13" fill="#fff">MuseumRepo</text>
+  <text x="445" y="158" text-anchor="middle" font-size="12" fill="#e2f3f5">candidate pool · per-source filters</text>
+  <text x="445" y="176" text-anchor="middle" font-size="12" fill="#e2f3f5">rolling 12-painting window</text>
+  <text x="445" y="194" text-anchor="middle" font-size="12" fill="#e2f3f5">a failing source is skipped</text>
+
+  <!-- alarm -->
+  <rect x="320" y="270" width="250" height="56" rx="12" fill="#EDAE49"/>
+  <text x="445" y="295" text-anchor="middle" font-size="15" font-weight="bold" fill="#3a2a05">Alarm at 00:01</text>
+  <text x="445" y="314" text-anchor="middle" font-size="12" fill="#3a2a05">new day → shift window, refresh widget</text>
+
+  <!-- storage -->
+  <rect x="650" y="60" width="300" height="100" rx="14" fill="#D1495B"/>
+  <text x="800" y="92" text-anchor="middle" font-size="17" font-weight="bold" fill="#fff">Local gallery</text>
+  <text x="800" y="116" text-anchor="middle" font-size="13" fill="#fbe3e7">12 JPEG files + gallery.json</text>
+  <text x="800" y="136" text-anchor="middle" font-size="13" fill="#fbe3e7">no network needed to show them</text>
+
+  <!-- UI -->
+  <rect x="650" y="250" width="300" height="86" rx="14" fill="#003D5B"/>
+  <text x="800" y="280" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">ArtWidgetProvider</text>
+  <text x="800" y="301" text-anchor="middle" font-size="12" fill="#cfe3ee">RemoteViews · tap zones · frame-by-frame</text>
+  <text x="800" y="319" text-anchor="middle" font-size="12" fill="#cfe3ee">transition animation</text>
+  <rect x="650" y="360" width="300" height="86" rx="14" fill="#003D5B"/>
+  <text x="800" y="390" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">ViewerActivity + GalleryView</text>
+  <text x="800" y="411" text-anchor="middle" font-size="12" fill="#cfe3ee">full screen · swipe · tap hides the UI</text>
+  <text x="800" y="429" text-anchor="middle" font-size="12" fill="#cfe3ee">save to gallery</text>
+
+  <!-- transitions -->
+  <rect x="300" y="372" width="290" height="62" rx="12" fill="#F4ECE1" stroke="#003D5B" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="445" y="397" text-anchor="middle" font-size="15" font-weight="bold" fill="#003D5B">Transitions</text>
+  <text x="445" y="418" text-anchor="middle" font-size="11.5" fill="#003D5B">squares · triangles · cubes · hexagons · Penrose</text>
+
+  <!-- arrows -->
+  <path d="M260,72 L320,100" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M260,252 L320,188" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M260,162 L320,170" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M570,110 L650,110" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M445,270 L445,210" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M800,160 L800,250" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M950,110 C1005,110 1005,403 952,403" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M590,380 L650,305" stroke="#003D5B" stroke-width="2.2" fill="none" marker-end="url(#arrow)" stroke-dasharray="6 4"/>
+  <path d="M590,410 L650,405" stroke="#003D5B" stroke-width="2.2" fill="none" marker-end="url(#arrow)" stroke-dasharray="6 4"/>
+  <path d="M570,296 L650,296" stroke="#003D5B" stroke-width="2.4" fill="none" marker-end="url(#arrow)"/>
+</svg>
