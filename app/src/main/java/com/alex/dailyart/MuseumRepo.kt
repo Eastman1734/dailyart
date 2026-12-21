@@ -31,11 +31,13 @@ object MuseumRepo {
     private const val AIC_SEARCH = "https://api.artic.edu/api/v1/artworks/search"
     private const val AIC_IIIF = "https://www.artic.edu/iiif/2"
     private const val AIC_WIDTH = 1200
-    private const val USER_AGENT = "DailyArtWidget/1.0 (personal, non-commercial)"
+    private const val USER_AGENT = "DailyArtWidget/1.0 (https://github.com/Eastman1734/dailyart; personal, non-commercial)"
     private const val PER_ARTIST = 40
     private const val POOL_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
     private const val DAY_MS = 24L * 60 * 60 * 1000
-    private const val SOURCE_COUNT = 2
+    private const val SOURCE_COUNT = 3
+    private const val WIKI_SPARQL = "https://query.wikidata.org/sparql"
+    private const val WIKI_BUDGET_MS = 3L * 60 * 1000
     private const val SOURCE_FAILS_IN_ROW = 3
 
     /** Сколько картин в галерее. */
@@ -47,7 +49,18 @@ object MuseumRepo {
         "František Kupka", "Kazimir Malevich", "Lyonel Feininger", "Franz Marc", "August Macke",
         "Alexej von Jawlensky", "Juan Gris", "Fernand Léger", "Arthur Dove", "Marsden Hartley",
         "Stuart Davis", "Joseph Mallord William Turner",
-        "Claude Monet", "Vincent van Gogh", "Georges Seurat", "Paul Cézanne", "Paul Gauguin", "Henri Matisse"
+        "Claude Monet", "Vincent van Gogh", "Georges Seurat", "Paul Cézanne", "Paul Gauguin", "Henri Matisse",
+        "Pablo Picasso", "Georges Braque", "Joan Miró", "Salvador Dalí", "Marc Chagall",
+        "Amedeo Modigliani", "Egon Schiele", "Gustav Klimt", "Edvard Munch", "Ernst Ludwig Kirchner",
+        "Emil Nolde", "Max Beckmann", "Oskar Kokoschka", "Otto Dix", "George Grosz",
+        "El Lissitzky", "Lyubov Popova", "Natalia Goncharova", "Mikhail Larionov", "Theo van Doesburg",
+        "Giorgio de Chirico", "Umberto Boccioni", "Giacomo Balla", "Raoul Dufy", "André Derain",
+        "Maurice de Vlaminck", "Pierre Bonnard", "Édouard Vuillard", "Henri Rousseau", "Maurice Utrillo",
+        "Chaïm Soutine", "Diego Rivera", "Frida Kahlo", "Georgia O'Keeffe", "Edward Hopper",
+        "George Bellows", "Charles Demuth", "René Magritte", "Max Ernst", "Yves Tanguy",
+        "Mark Rothko", "Jackson Pollock", "Willem de Kooning", "Francis Bacon", "Andy Warhol",
+        "Roy Lichtenstein", "Gerhard Richter", "David Hockney", "Jasper Johns", "Yayoi Kusama",
+        "Jean-Michel Basquiat"
     )
 
     /** key = "met-<id объекта>" или "aic-<image_id>". */
@@ -84,7 +97,7 @@ object MuseumRepo {
     private fun galleryDir(context: Context): File = File(dir(context), "gallery2").apply { mkdirs() }
     private fun imageFile(context: Context, key: String) = File(galleryDir(context), "$key.jpg")
     private fun stateFile(context: Context) = File(galleryDir(context), "gallery.json")
-    private fun poolFile(context: Context) = File(dir(context), "pool_v2.json")
+    private fun poolFile(context: Context) = File(dir(context), "pool_v3.json")
 
     private fun readState(context: Context): State {
         return try {
@@ -233,7 +246,7 @@ object MuseumRepo {
 
     // ---------- пул кандидатов ----------
 
-    private fun loadPool(context: Context): List<Candidate>? {
+    private fun museumPool(context: Context): List<Candidate>? {
         val f = poolFile(context)
         val cached = if (f.exists()) parsePool(f) else null
         if (!cached.isNullOrEmpty()) {
@@ -255,6 +268,68 @@ object MuseumRepo {
             return loaded
         }
         return cached
+    }
+
+    private fun loadPool(context: Context): List<Candidate> =
+        museumPool(context).orEmpty() + wikiPool(context)
+
+    // ---------- Wikimedia Commons (отбор через Wikidata) ----------
+
+    /**
+     * Список копится по художникам в wiki.json: системное задание ограничено по времени,
+     * поэтому то, что не успели или что не ответило, доберётся в следующий раз.
+     */
+    private fun wikiPool(context: Context): List<Candidate> {
+        val f = File(dir(context), "wiki.json")
+        val cache = try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() }
+        val stop = System.currentTimeMillis() + WIKI_BUDGET_MS
+        var failures = 0
+        for (artist in ARTISTS.shuffled()) {
+            if (cache.has(artist)) continue
+            if (failures >= 3 || System.currentTimeMillis() > stop) break
+            try {
+                Thread.sleep(1100)
+                cache.put(artist, wikiSearch(artist))
+                f.writeText(cache.toString())
+                failures = 0
+            } catch (e: Exception) {
+                Log.w(TAG, "wiki search $artist failed: $e")
+                failures++
+            }
+        }
+        val out = LinkedHashMap<String, Candidate>()
+        for (artist in ARTISTS) {
+            val arr = cache.optJSONArray(artist) ?: continue
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val key = o.getString("key")
+                out[key] = Candidate("wiki", key, artist, o.optString("title"), artist, o.optString("date"), o.getString("url"))
+            }
+        }
+        Log.i(TAG, "wiki pool size=" + out.size)
+        return out.values.toList()
+    }
+
+    private fun wikiSearch(artist: String): JSONArray {
+        val sparql = "SELECT ?item ?itemLabel ?img ?d WHERE { ?c rdfs:label|skos:altLabel \"" + artist + "\"@en; wdt:P31 wd:Q5. " +
+                "?item wdt:P170 ?c; wdt:P31 wd:Q3305213; wdt:P18 ?img; wikibase:sitelinks ?n. OPTIONAL { ?item wdt:P571 ?d } " +
+                "SERVICE wikibase:label { bd:serviceParam wikibase:language \"ru,en,mul\". } } ORDER BY DESC(?n) LIMIT 80"
+        val rows = JSONObject(httpGet(WIKI_SPARQL + "?format=json&query=" + URLEncoder.encode(sparql, "UTF-8")))
+            .getJSONObject("results").getJSONArray("bindings")
+        val out = JSONArray()
+        for (i in 0 until rows.length()) {
+            val o = rows.getJSONObject(i)
+            fun value(name: String) = o.optJSONObject(name)?.optString("value") ?: ""
+            val date = value("d")
+            out.put(
+                JSONObject()
+                    .put("key", "wd-" + value("item").substringAfterLast('/'))
+                    .put("title", value("itemLabel"))
+                    .put("date", if (date.length > 4 && date[0].isDigit()) date.take(4) else "")
+                    .put("url", value("img").replace("http://", "https://") + "?width=960")
+            )
+        }
+        return out
     }
 
     private fun parsePool(f: File): List<Candidate>? = try {
@@ -307,6 +382,7 @@ object MuseumRepo {
         var failures = 0
         for (artist in ARTISTS) {
             try {
+                Thread.sleep(1000) // Чикаго: не чаще 60 запросов в минуту
                 val surname = artist.substringAfterLast(' ')
                 val url = AIC_SEARCH + "?q=" + URLEncoder.encode(artist, "UTF-8") +
                         "&query%5Bterm%5D%5Bis_public_domain%5D=true" +
