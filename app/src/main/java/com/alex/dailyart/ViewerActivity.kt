@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -106,6 +107,7 @@ class ViewerActivity : Activity() {
         if (MuseumRepo.hasToday(app)) return
         val cm = getSystemService(ConnectivityManager::class.java)!!
         if (cm.activeNetwork != null && cm.isActiveNetworkMetered) return // только Wi-Fi
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // экран не гаснет до конца загрузки
         Thread {
             MuseumRepo.ensureToday(app) {
                 ArtWidgetProvider.refreshAll(app)
@@ -113,6 +115,7 @@ class ViewerActivity : Activity() {
             }
             ArtWidgetProvider.refreshAll(app)
             reload()
+            runOnUiThread { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         }.start()
     }
 

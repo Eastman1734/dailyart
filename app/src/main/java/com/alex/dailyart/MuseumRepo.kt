@@ -61,7 +61,7 @@ object MuseumRepo {
     }
 
     /** Сколько картин в галерее. */
-    const val GALLERY_SIZE = 12
+    const val GALLERY_SIZE = 300
 
     /** Художники для поиска (оба музея). Фильтр: public domain + живопись + фамилия совпала. */
     val ARTISTS: List<String> = listOf(
@@ -225,6 +225,10 @@ object MuseumRepo {
             val blocked = HashSet<String>()
             var tried = 0
             while (st.items.size < GALLERY_SIZE && tried < order.size && blocked.size < SOURCE_COUNT) {
+                if (cm.isActiveNetworkMetered) { // Wi-Fi пропал: мобильный трафик не тратим
+                    log("stop: network became metered")
+                    break
+                }
                 val c = order[st.cursor % order.size]
                 st.cursor = (st.cursor + 1) % order.size
                 tried++
