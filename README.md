@@ -17,7 +17,7 @@ and Penrose tilings.
 - **Tile-flip transitions**, a random one each time, in the widget and in the viewer.
 - **Full-screen viewer**: swipe left or right, tap to hide or show the caption, the *Save* button and the system bars,
   save the painting to `Pictures/DailyArt`.
-- **Rolling gallery of 12 paintings.** At 00:01 local time the window moves by one: the first painting leaves,
+- **Rolling gallery of 300 paintings.** At 00:01 local time the window moves by one: the first painting leaves,
   a new one is downloaded at the end.
 - **Wi-Fi only refresh** through `JobScheduler`; everything shown is read from local files, so the widget works offline.
 - **Three sources**: The Met Open Access API, the Art Institute of Chicago API and Wikimedia Commons (found through Wikidata).
