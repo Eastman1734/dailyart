@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.net.ConnectivityManager
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,6 +16,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.math.min
 
 /**
@@ -42,6 +44,21 @@ object MuseumRepo {
     private const val MUSEUM_ARTISTS_PER_BUILD = 20
     private const val DOWNLOAD_PAUSE_MS = 1500L
     private const val SOURCE_FAILS_IN_ROW = 3
+
+    private const val MIN_POOL = 100
+    private var logFile: File? = null
+
+    /** Запись причин в files/diag.log: logcat на некоторых телефонах ничего не показывает. */
+    private fun log(msg: String) {
+        Log.w(TAG, msg)
+        val f = logFile ?: return
+        try {
+            if (f.length() > 200_000) f.delete()
+            f.appendText(LocalTime.now().toString().take(8) + " " + msg + "\n")
+        } catch (e: IOException) {
+            Log.w(TAG, "diag: $e")
+        }
+    }
 
     /** Сколько картин в галерее. */
     const val GALLERY_SIZE = 12
@@ -166,8 +183,12 @@ object MuseumRepo {
     // ---------- сеть (только из фонового потока!) ----------
 
     /** true — галерея на сегодня собрана полностью. false — не вышло (сеть и т.п.), нужен повтор. */
+    @Synchronized
     fun ensureToday(context: Context, onAdded: () -> Unit = {}): Boolean {
+        logFile = File(context.filesDir, "diag.log")
         return try {
+            val cm = context.getSystemService(ConnectivityManager::class.java)!!
+            log("start: network=" + (cm.activeNetwork != null) + " metered=" + cm.isActiveNetworkMetered)
             val today = LocalDate.now().toEpochDay()
             val st = readState(context)
             if (st.epochDay == today && st.items.size >= GALLERY_SIZE) return true
@@ -220,7 +241,7 @@ object MuseumRepo {
                         fails[c.source] = n
                         if (n >= SOURCE_FAILS_IN_ROW) {
                             blocked.add(c.source)
-                            Log.w(TAG, "source " + c.source + " disabled for this run")
+                            log("source " + c.source + " disabled for this run")
                         }
                     }
                     is Probe.Ok -> {
@@ -230,22 +251,23 @@ object MuseumRepo {
                             st.items.add(probe.resolved.painting)
                             writeState(context, st)
                             onAdded() // картина видна сразу, не дожидаясь всех двенадцати
-                            Log.i(TAG, "gallery " + st.items.size + "/" + GALLERY_SIZE + " [" + c.source + "]: " + probe.resolved.painting.caption)
+                            log("gallery " + st.items.size + "/" + GALLERY_SIZE + " [" + c.source + "]: " + probe.resolved.painting.caption)
                         } else {
                             val n = (fails[c.source] ?: 0) + 1
                             fails[c.source] = n
                             if (n >= SOURCE_FAILS_IN_ROW) {
                                 blocked.add(c.source)
-                                Log.w(TAG, "source " + c.source + " disabled for this run")
+                                log("source " + c.source + " disabled for this run")
                             }
                         }
                     }
                 }
             }
             writeState(context, st)
+            log("end: gallery=" + st.items.size + " tried=" + tried + " pool=" + order.size + " blocked=" + blocked)
             st.items.size >= GALLERY_SIZE
         } catch (e: Exception) {
-            Log.w(TAG, "ensureToday failed: $e")
+            log("ensureToday failed: $e")
             false
         }
     }
@@ -260,10 +282,10 @@ object MuseumRepo {
             val hasAic = cached.any { it.source == "aic" }
             val hasMet = cached.any { it.source == "met" }
             // неполный пул (без одного из музеев) пересобираем раз в сутки
-            if (age < DAY_MS || (hasAic && hasMet && age < POOL_MAX_AGE_MS)) return cached
+            if (cached.size >= MIN_POOL && (age < DAY_MS || (hasAic && hasMet && age < POOL_MAX_AGE_MS))) return cached
         }
         val loaded = fetchPool()
-        if (loaded.isNotEmpty()) {
+        if (loaded.isNotEmpty() && (loaded.size >= MIN_POOL || loaded.size >= (cached?.size ?: 0))) {
             val arr = JSONArray()
             for (c in loaded) {
                 arr.put(
@@ -300,7 +322,7 @@ object MuseumRepo {
                 f.writeText(cache.toString())
                 failures = 0
             } catch (e: Exception) {
-                Log.w(TAG, "wiki search $artist failed: $e")
+                log("wiki search $artist failed: $e")
                 failures++
             }
         }
@@ -313,7 +335,7 @@ object MuseumRepo {
                 out[key] = Candidate("wiki", key, artist, o.optString("title"), artist, o.optString("date"), o.getString("url"))
             }
         }
-        Log.i(TAG, "wiki pool size=" + out.size)
+        log("wiki pool size=" + out.size)
         return out.values.toList()
     }
 
@@ -357,7 +379,7 @@ object MuseumRepo {
         val artists = ARTISTS.shuffled().take(MUSEUM_ARTISTS_PER_BUILD)
         fetchMetPool(artists, result)
         fetchAicPool(artists, result)
-        Log.i(TAG, "pool size=" + result.size)
+        log("pool size=" + result.size)
         return result.values.toList()
     }
 
@@ -368,10 +390,10 @@ object MuseumRepo {
                 var ids = metSearchIds(artist, true)
                 if (ids.isEmpty()) ids = metSearchIds(artist, false)
                 failures = 0
-                Log.i(TAG, "met search " + artist + ": " + ids.size)
+                log("met search " + artist + ": " + ids.size)
                 for (id in ids) out["met-$id"] = Candidate("met", "met-$id", artist, "", "", "", "")
             } catch (e: Exception) {
-                Log.w(TAG, "met search $artist failed: $e")
+                log("met search $artist failed: $e")
                 failures++
                 if (failures >= 3) break
             }
@@ -413,9 +435,9 @@ object MuseumRepo {
                     )
                     n++
                 }
-                Log.i(TAG, "aic search " + artist + ": " + n)
+                log("aic search " + artist + ": " + n)
             } catch (e: Exception) {
-                Log.w(TAG, "aic search $artist failed: $e")
+                log("aic search $artist failed: $e")
                 failures++
                 if (failures >= 3) break
             }
@@ -429,28 +451,33 @@ object MuseumRepo {
         return try {
             Thread.sleep(250)
             val o = JSONObject(httpGet("$MET/objects/$id"))
-            if (!o.optBoolean("isPublicDomain", false)) return Probe.Skip
+            if (!o.optBoolean("isPublicDomain", false)) return skip(id, "not public domain")
             val img = str(o, "primaryImageSmall").ifEmpty { str(o, "primaryImage") }
-            if (img.isEmpty()) return Probe.Skip
+            if (img.isEmpty()) return skip(id, "no image")
             val kind = str(o, "classification") + " " + str(o, "objectName")
-            if (!kind.contains("paint", ignoreCase = true)) return Probe.Skip
+            if (!kind.contains("paint", ignoreCase = true)) return skip(id, "not a painting")
             val who = str(o, "artistDisplayName")
-            if (!who.contains(c.query.substringAfterLast(' '), ignoreCase = true)) return Probe.Skip
+            if (!who.contains(c.query.substringAfterLast(' '), ignoreCase = true)) return skip(id, "other artist")
             Probe.Ok(Resolved(Painting(c.key, str(o, "title"), who, str(o, "objectDate")), img))
         } catch (e: HttpError) {
             if (e.code == 404) {
-                Probe.Skip
+                skip(id, "404")
             } else {
-                Log.w(TAG, "object $id: $e")
+                log("object $id: $e")
                 Probe.NetError
             }
         } catch (e: IOException) {
-            Log.w(TAG, "object $id: $e")
+            log("object $id: $e")
             Probe.NetError
         } catch (e: Exception) {
-            Log.w(TAG, "object $id parse failed: $e")
+            log("object $id parse failed: $e")
             Probe.Skip
         }
+    }
+
+    private fun skip(id: String, why: String): Probe {
+        log("met $id skip: $why")
+        return Probe.Skip
     }
 
     /** org.json: optString на JSON null возвращает строку "null" — обходим. */
@@ -485,12 +512,12 @@ object MuseumRepo {
             c.readTimeout = 60_000
             identify(c)
             if (c.responseCode != 200) {
-                Log.w(TAG, "image HTTP " + c.responseCode + " " + url)
+                log("image HTTP " + c.responseCode + " " + url)
                 return false
             }
             c.inputStream.use { ins -> tmp.outputStream().use { ins.copyTo(it) } }
         } catch (e: Exception) {
-            Log.w(TAG, "download failed: $e")
+            log("download failed: $e")
             tmp.delete()
             return false
         } finally {
@@ -500,6 +527,7 @@ object MuseumRepo {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(tmp.path, opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+            log("not an image: $url")
             tmp.delete()
             return false
         }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -96,6 +97,32 @@ class ViewerActivity : Activity() {
                 if (!isDestroyed) onGalleryLoaded(l, wantedKey)
             }
         }.start()
+        fillNow()
+    }
+
+    /** Пока приложение открыто, грузим сразу: фоновое задание система может долго не запускать. */
+    private fun fillNow() {
+        val app = applicationContext
+        if (MuseumRepo.hasToday(app)) return
+        val cm = getSystemService(ConnectivityManager::class.java)!!
+        if (cm.activeNetwork != null && cm.isActiveNetworkMetered) return // только Wi-Fi
+        Thread {
+            MuseumRepo.ensureToday(app) {
+                ArtWidgetProvider.refreshAll(app)
+                reload()
+            }
+            ArtWidgetProvider.refreshAll(app)
+            reload()
+        }.start()
+    }
+
+    private fun reload() {
+        val l = MuseumRepo.gallery(applicationContext)
+        runOnUiThread {
+            if (!isDestroyed && l.isNotEmpty() && l.map { it.key } != list.map { it.key }) {
+                onGalleryLoaded(l, list.getOrNull(gallery.index)?.key)
+            }
+        }
     }
 
     private fun onGalleryLoaded(l: List<MuseumRepo.Painting>, wantedKey: String?) {
