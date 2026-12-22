@@ -37,6 +37,8 @@ class ViewerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // без этого загрузка запускалась только из виджета
+        MuseumJobService.schedule(applicationContext)
 
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)

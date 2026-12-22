@@ -16,7 +16,9 @@ class MuseumJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Thread {
             val ok = try {
-                MuseumRepo.ensureToday(applicationContext)
+                MuseumRepo.ensureToday(applicationContext) {
+                    ArtWidgetProvider.refreshAll(applicationContext)
+                }
             } catch (e: Exception) {
                 false
             }

@@ -37,7 +37,10 @@ object MuseumRepo {
     private const val DAY_MS = 24L * 60 * 60 * 1000
     private const val SOURCE_COUNT = 3
     private const val WIKI_SPARQL = "https://query.wikidata.org/sparql"
-    private const val WIKI_BUDGET_MS = 3L * 60 * 1000
+    private const val WIKI_BUDGET_MS = 60L * 1000
+    /** Сколько художников опрашивать в музеях за одну сборку пула: всех подряд слишком долго. */
+    private const val MUSEUM_ARTISTS_PER_BUILD = 20
+    private const val DOWNLOAD_PAUSE_MS = 1500L
     private const val SOURCE_FAILS_IN_ROW = 3
 
     /** Сколько картин в галерее. */
@@ -97,7 +100,7 @@ object MuseumRepo {
     private fun galleryDir(context: Context): File = File(dir(context), "gallery2").apply { mkdirs() }
     private fun imageFile(context: Context, key: String) = File(galleryDir(context), "$key.jpg")
     private fun stateFile(context: Context) = File(galleryDir(context), "gallery.json")
-    private fun poolFile(context: Context) = File(dir(context), "pool_v3.json")
+    private fun poolFile(context: Context) = File(dir(context), "pool_v4.json")
 
     private fun readState(context: Context): State {
         return try {
@@ -163,7 +166,7 @@ object MuseumRepo {
     // ---------- сеть (только из фонового потока!) ----------
 
     /** true — галерея на сегодня собрана полностью. false — не вышло (сеть и т.п.), нужен повтор. */
-    fun ensureToday(context: Context): Boolean {
+    fun ensureToday(context: Context, onAdded: () -> Unit = {}): Boolean {
         return try {
             val today = LocalDate.now().toEpochDay()
             val st = readState(context)
@@ -173,6 +176,7 @@ object MuseumRepo {
             File(dir(context), "current.jpg").delete()
             File(dir(context), "current.json").delete()
             File(dir(context), "pool_met.json").delete()
+            File(dir(context), "pool_v3.json").delete()
             File(dir(context), "gallery").deleteRecursively()
 
             // окно сдвигается: за каждый пропущенный день первая картина уходит
@@ -220,10 +224,12 @@ object MuseumRepo {
                         }
                     }
                     is Probe.Ok -> {
+                        Thread.sleep(DOWNLOAD_PAUSE_MS) // Wikimedia отвечает 429 на частые запросы
                         if (download(imageFile(context, c.key), probe.resolved.url)) {
                             fails[c.source] = 0
                             st.items.add(probe.resolved.painting)
                             writeState(context, st)
+                            onAdded() // картина видна сразу, не дожидаясь всех двенадцати
                             Log.i(TAG, "gallery " + st.items.size + "/" + GALLERY_SIZE + " [" + c.source + "]: " + probe.resolved.painting.caption)
                         } else {
                             val n = (fails[c.source] ?: 0) + 1
@@ -252,8 +258,9 @@ object MuseumRepo {
         if (!cached.isNullOrEmpty()) {
             val age = System.currentTimeMillis() - f.lastModified()
             val hasAic = cached.any { it.source == "aic" }
-            // пул без Чикаго пересобираем раз в сутки: вдруг музей теперь доступен
-            if (age < POOL_MAX_AGE_MS && (hasAic || age < DAY_MS)) return cached
+            val hasMet = cached.any { it.source == "met" }
+            // неполный пул (без одного из музеев) пересобираем раз в сутки
+            if (age < DAY_MS || (hasAic && hasMet && age < POOL_MAX_AGE_MS)) return cached
         }
         val loaded = fetchPool()
         if (loaded.isNotEmpty()) {
@@ -347,15 +354,16 @@ object MuseumRepo {
 
     private fun fetchPool(): List<Candidate> {
         val result = LinkedHashMap<String, Candidate>()
-        fetchMetPool(result)
-        fetchAicPool(result)
+        val artists = ARTISTS.shuffled().take(MUSEUM_ARTISTS_PER_BUILD)
+        fetchMetPool(artists, result)
+        fetchAicPool(artists, result)
         Log.i(TAG, "pool size=" + result.size)
         return result.values.toList()
     }
 
-    private fun fetchMetPool(out: MutableMap<String, Candidate>) {
+    private fun fetchMetPool(artists: List<String>, out: MutableMap<String, Candidate>) {
         var failures = 0
-        for (artist in ARTISTS) {
+        for (artist in artists) {
             try {
                 var ids = metSearchIds(artist, true)
                 if (ids.isEmpty()) ids = metSearchIds(artist, false)
@@ -378,9 +386,9 @@ object MuseumRepo {
         return (0 until min(arr.length(), PER_ARTIST)).map { arr.getLong(it).toString() }
     }
 
-    private fun fetchAicPool(out: MutableMap<String, Candidate>) {
+    private fun fetchAicPool(artists: List<String>, out: MutableMap<String, Candidate>) {
         var failures = 0
-        for (artist in ARTISTS) {
+        for (artist in artists) {
             try {
                 Thread.sleep(1000) // Чикаго: не чаще 60 запросов в минуту
                 val surname = artist.substringAfterLast(' ')
@@ -419,6 +427,7 @@ object MuseumRepo {
     private fun probeMet(c: Candidate): Probe {
         val id = c.key.removePrefix("met-")
         return try {
+            Thread.sleep(250)
             val o = JSONObject(httpGet("$MET/objects/$id"))
             if (!o.optBoolean("isPublicDomain", false)) return Probe.Skip
             val img = str(o, "primaryImageSmall").ifEmpty { str(o, "primaryImage") }
@@ -452,7 +461,7 @@ object MuseumRepo {
         try {
             c.connectTimeout = 15_000
             c.readTimeout = 30_000
-            c.setRequestProperty("User-Agent", USER_AGENT)
+            identify(c)
             c.setRequestProperty("Accept", "application/json")
             val code = c.responseCode
             if (code != 200) throw HttpError(code)
@@ -462,13 +471,19 @@ object MuseumRepo {
         }
     }
 
+    /** Институт искусств Чикаго просит своих клиентов присылать заголовок AIC-User-Agent. */
+    private fun identify(c: HttpURLConnection) {
+        c.setRequestProperty("User-Agent", USER_AGENT)
+        if (c.url.host.endsWith("artic.edu")) c.setRequestProperty("AIC-User-Agent", USER_AGENT)
+    }
+
     private fun download(target: File, url: String): Boolean {
         val tmp = File(target.parentFile, target.name + ".tmp")
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000
             c.readTimeout = 60_000
-            c.setRequestProperty("User-Agent", USER_AGENT)
+            identify(c)
             if (c.responseCode != 200) {
                 Log.w(TAG, "image HTTP " + c.responseCode + " " + url)
                 return false
