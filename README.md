@@ -16,7 +16,7 @@ and Penrose tilings.
 - **Tap zones**: left quarter = previous, right quarter = next, middle = open the viewer.
 - **Tile-flip transitions**, a random one each time, in the widget and in the viewer.
 - **Full-screen viewer**: swipe left or right, tap to hide or show the caption, the *Save* button and the system bars,
-  save the painting to `Pictures/DailyArt`.
+  save the painting in its original resolution (up to 1686 px wide for Chicago) to `Pictures/DailyArt`.
 - **Rolling gallery of 300 paintings.** At 00:01 local time the window moves by one: the first painting leaves,
   a new one is downloaded at the end.
 - **Wi-Fi only refresh** through `JobScheduler`; everything shown is read from local files, so the widget works offline.

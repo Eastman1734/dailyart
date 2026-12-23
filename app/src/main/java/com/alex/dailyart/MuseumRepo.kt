@@ -1,5 +1,6 @@
 package com.alex.dailyart
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -7,11 +8,14 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.ConnectivityManager
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -178,6 +182,109 @@ object MuseumRepo {
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         Canvas(out).drawBitmap(src, crop, Rect(0, 0, w, h), paint)
         return out
+    }
+
+    // ---------- сохранение в галерею телефона ----------
+
+    enum class Saved { ORIGINAL, COPY, FAILED }
+
+    /** Качает оригинал и пишет в Pictures/DailyArt; если не вышло — копирует уменьшенный файл из кэша. Только из фонового потока. */
+    fun save(context: Context, p: Painting, progress: (Int) -> Unit): Saved {
+        logFile = File(context.filesDir, "diag.log")
+        try {
+            val url = originalUrl(context, p.key)
+            if (!url.isNullOrEmpty() && saveOriginal(context, "museum_${p.key}_original", url, progress)) return Saved.ORIGINAL
+        } catch (e: Exception) {
+            log("save original ${p.key}: $e")
+        }
+        val copied = insertImage(context, "museum_${p.key}.jpg", "image/jpeg") { out ->
+            imageFile(context, p.key).inputStream().use { it.copyTo(out) }
+        }
+        return if (copied) Saved.COPY else Saved.FAILED
+    }
+
+    private fun originalUrl(context: Context, key: String): String? = when {
+        key.startsWith("met-") -> str(JSONObject(httpGet("$MET/objects/" + key.removePrefix("met-"))), "primaryImage")
+        // полный размер Чикагский музей не отдаёт, 1686 px — наибольший из описанных в его API
+        key.startsWith("aic-") -> "$AIC_IIIF/" + key.removePrefix("aic-") + "/full/1686,/0/default.jpg"
+        key.startsWith("wd-") -> wikiUrl(context, key)?.substringBefore("?width=")
+        else -> null
+    }
+
+    private fun wikiUrl(context: Context, key: String): String? {
+        val cache = JSONObject(File(dir(context), "wiki.json").readText())
+        for (artist in cache.keys()) {
+            val arr = cache.getJSONArray(artist)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (o.getString("key") == key) return o.getString("url")
+            }
+        }
+        return null
+    }
+
+    private fun saveOriginal(context: Context, name: String, url: String, progress: (Int) -> Unit): Boolean {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 60_000
+            identify(c)
+            if (c.responseCode != 200) {
+                log("original HTTP " + c.responseCode + " " + url)
+                return false
+            }
+            val mime = c.contentType?.substringBefore(';')?.trim() ?: return false
+            val ext = when (mime) {
+                "image/jpeg" -> "jpg"
+                "image/png" -> "png"
+                "image/tiff" -> "tif"
+                "image/gif" -> "gif"
+                else -> return false
+            }
+            val total = c.contentLengthLong
+            return insertImage(context, "$name.$ext", mime) { out ->
+                c.inputStream.use { ins ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    var shown = -1
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        val percent = if (total > 0) (done * 100 / total).toInt() else -1
+                        if (percent != shown) {
+                            shown = percent
+                            progress(percent)
+                        }
+                    }
+                    if (total > 0 && done != total) throw IOException("обрыв загрузки: $done из $total")
+                }
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Пока файл пишется, он скрыт из галереи; недописанный удаляется. */
+    private fun insertImage(context: Context, name: String, mime: String, write: (OutputStream) -> Unit): Boolean {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DailyArt")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        return try {
+            resolver.openOutputStream(uri)!!.use { write(it) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            log("save $name: $e")
+            resolver.delete(uri, null, null)
+            false
+        }
     }
 
     // ---------- сеть (только из фонового потока!) ----------
@@ -504,6 +611,11 @@ object MuseumRepo {
 
     /** Институт искусств Чикаго просит своих клиентов присылать заголовок AIC-User-Agent. */
     private fun identify(c: HttpURLConnection) {
+        // картинки: на нашу подпись сайт отвечает 403, поэтому User-Agent оставляем системный
+        if (c.url.host == "www.artic.edu") {
+            c.setRequestProperty("AIC-User-Agent", "DailyArt (https://github.com/Eastman1734/dailyart)")
+            return
+        }
         c.setRequestProperty("User-Agent", USER_AGENT)
         if (c.url.host.endsWith("artic.edu")) c.setRequestProperty("AIC-User-Agent", USER_AGENT)
     }

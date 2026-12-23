@@ -4,6 +4,9 @@
     <string name="widget_description">Новая абстрактная картина каждый день</string>
     <string name="save_to_gallery">Сохранить в галерею</string>
     <string name="saved">Сохранено: Pictures/DailyArt</string>
+    <string name="saving">Скачиваю оригинал…</string>
+    <string name="saving_percent">Скачиваю… %1$d %%</string>
+    <string name="saved_copy">Оригинал не скачался, сохранена уменьшенная копия</string>
     <string name="save_failed">Не удалось сохранить</string>
     <string name="museum_pending">Картина из музея загрузится при подключении к сети</string>
 </resources>

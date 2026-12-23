@@ -1,13 +1,9 @@
 package com.alex.dailyart
 
 import android.app.Activity
-import android.content.ContentValues
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -34,6 +30,7 @@ class ViewerActivity : Activity() {
     private lateinit var saveButton: Button
     private var list: List<MuseumRepo.Painting> = emptyList()
     private var uiVisible = true
+    private var saving = false
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -139,7 +136,7 @@ class ViewerActivity : Activity() {
         val start = l.indexOfFirst { it.key == wantedKey }.coerceAtLeast(0)
         gallery.setPage(start)
         showInfo(start)
-        saveButton.isEnabled = true
+        saveButton.isEnabled = !saving
     }
 
     private fun showInfo(i: Int) {
@@ -166,31 +163,24 @@ class ViewerActivity : Activity() {
 
     private fun saveToGallery() {
         val p = list.getOrNull(gallery.index) ?: return
+        val app = applicationContext
+        saving = true
         saveButton.isEnabled = false
+        saveButton.text = getString(R.string.saving)
         Thread {
-            var ok = false
-            try {
-                val bmp = MuseumRepo.loadBitmap(applicationContext, p)
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, "museum_${p.key}.jpg")
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DailyArt")
-                }
-                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                if (bmp != null && uri != null) {
-                    contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                    ok = true
-                }
-            } catch (e: Exception) {
-                ok = false
+            val result = MuseumRepo.save(app, p) { percent ->
+                if (percent >= 0) runOnUiThread { saveButton.text = getString(R.string.saving_percent, percent) }
             }
             runOnUiThread {
+                saving = false
                 saveButton.isEnabled = true
-                Toast.makeText(
-                    this,
-                    getString(if (ok) R.string.saved else R.string.save_failed),
-                    Toast.LENGTH_SHORT
-                ).show()
+                saveButton.text = getString(R.string.save_to_gallery)
+                val message = when (result) {
+                    MuseumRepo.Saved.ORIGINAL -> R.string.saved
+                    MuseumRepo.Saved.COPY -> R.string.saved_copy
+                    MuseumRepo.Saved.FAILED -> R.string.save_failed
+                }
+                Toast.makeText(app, getString(message), Toast.LENGTH_LONG).show()
             }
         }.start()
     }
